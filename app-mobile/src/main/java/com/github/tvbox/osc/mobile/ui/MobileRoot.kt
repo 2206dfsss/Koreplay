@@ -1172,7 +1172,8 @@ fun MobileRoot() {
                 val density = LocalDensity.current
                 val imeVisible = WindowInsets.ime.getBottom(density) > 0
                 val showNav = !liveFullscreen && tab != Tab.ShortDrama && !imeVisible &&
-                    !(homeSubPage && tab == Tab.Home) && !hideAppNavigation
+                    !(homeSubPage && tab == Tab.Home) && !hideAppNavigation &&
+                    tab.extension?.hideNavigation?.invoke() != true
                 val endRail = customNav && navigationConfig.railOnRight
                 val railSize = if (customNav) navigationConfig.railWidthDp.dp else NavRailWidth
                 val railInset = if (shellLandscape && showNav && !endRail) railSize + safeStartInset(ignoreVisibility = true) else 0.dp
@@ -1510,6 +1511,21 @@ fun MobileRoot() {
                     onSelect = { startupNavigationResolved = true; tab = it },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
+                // 扩展登记的根层常驻内容（听书悬浮播放条等）：挂在根布局上，切 tab 也不消失
+                val overlayNavInset = if (showNav && !shellLandscape) {
+                    actualBarHeight + navigationBottomGap + systemBottom
+                } else {
+                    systemBottom
+                }
+                com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.rootOverlays.forEach { overlay ->
+                    overlay.content(
+                        com.github.tvbox.osc.mobile.extension.RootOverlayContext(
+                            navInset = overlayNavInset,
+                            hidden = liveFullscreen,
+                            openTab = selectNavigation,
+                        ),
+                    )
+                }
                 if (tab == Tab.Home && tmdbStack.isEmpty() && !homeSubPage && !imeVisible &&
                     !showPush && !showApiPicker && openingItem == null && tmdbMatchLoading == null) {
                     val starState = com.github.tvbox.osc.mobile.plugins.rememberOpenSourceStarState()
