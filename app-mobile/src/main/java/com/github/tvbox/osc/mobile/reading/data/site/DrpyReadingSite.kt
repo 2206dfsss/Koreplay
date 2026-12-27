@@ -43,8 +43,9 @@ object DrpyReadingSite {
         val filters = runCatching { root?.let(ReadingFilters::parse) ?: emptyMap() }.getOrDefault(emptyMap())
         val first = classes.firstOrNull()?.id.orEmpty()
         val items = runCatching { listPage(source, first, 1).items }.getOrDefault(emptyList())
-        if (items.isNotEmpty() || classes.isNotEmpty()) {
-            return ReadingHome(classes = classes, items = items, filters = filters)
+        val initial = items.ifEmpty { parseItems(source, root) }
+        if (initial.isNotEmpty() || classes.isNotEmpty()) {
+            return ReadingHome(classes = classes, items = initial, filters = filters)
         }
         val fallback = runCatching { request(source, "ac=list&t=&pg=1") }.getOrNull()
         return ReadingHome(classes = emptyList(), items = parseItems(source, fallback), filters = filters)
@@ -159,6 +160,7 @@ object DrpyReadingSite {
         var pageCount = json?.optInt("pagecount") ?: 0
         if (pageCount <= 0) pageCount = json?.optInt("page_count") ?: 0
         if (pageCount > 500) pageCount = if (items.size >= 10) 500 else page
+        if (pageCount <= 0 && items.size >= 10) pageCount = page + 1
         if (pageCount < page) pageCount = page
         return ReadingPageResult(items = items, page = page, pageCount = pageCount)
     }

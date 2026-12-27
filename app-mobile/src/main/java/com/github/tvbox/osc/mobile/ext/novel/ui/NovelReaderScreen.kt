@@ -98,6 +98,7 @@ import com.github.tvbox.osc.mobile.reading.ui.DownloadCenterScreen
 import com.github.tvbox.osc.mobile.reading.ui.ReadingTocDrawer
 import com.github.tvbox.osc.mobile.reading.ui.TocEntry
 import com.github.tvbox.osc.mobile.reading.data.ReadingSource
+import com.github.tvbox.osc.mobile.reading.data.ReadingDownload
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -252,7 +253,17 @@ internal fun NovelReaderScreen(
         loading = true
         error = null
         content = null
-        runCatching { NovelRepository.chapter(src, current.id) }
+        runCatching {
+            val local = withContext(Dispatchers.IO) {
+                val file = ReadingDownload.novelChapterFile(
+                    context, ReadingDownload.storageName(detail.item.name, src.key),
+                    ReadingDownload.storageName(current.name, current.id),
+                )
+                if (file.length() > 0) file.readText() else null
+            }
+            if (local == null) NovelRepository.chapter(src, current.id)
+            else NovelContent(current.name, local.substringAfter("\n\n", local))
+        }
             .onSuccess {
                 content = it
                 if (it.text.isBlank()) error = "这一章没有取到正文"

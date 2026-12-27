@@ -43,6 +43,22 @@ object ReadingHttp {
         }
     }
 
+    /** 长音轨直接流式写入临时文件，完整接收后由调用方提交。 */
+    fun download(url: String, headers: Map<String, String>, temp: java.io.File) {
+        val connection = open(url, headers, 60000)
+        try {
+            val code = connection.responseCode
+            check(code in 200..299) { "HTTP $code" }
+            val expected = connection.contentLengthLong
+            val size = connection.inputStream.use { input ->
+                temp.outputStream().use { output -> input.copyTo(output) }
+            }
+            check(size > 0 && (expected < 0 || size == expected)) { "音频数据不完整" }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     private fun open(url: String, header: Map<String, String>, timeoutMs: Int): HttpURLConnection =
         (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"

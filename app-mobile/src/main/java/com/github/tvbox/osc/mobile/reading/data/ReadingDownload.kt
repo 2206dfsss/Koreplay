@@ -56,7 +56,7 @@ object ReadingDownload {
             if (title.isNotBlank()) append(title).append("\n\n")
             append(text)
         }
-        file.writeText(body)
+        writeAtomic(file, body.toByteArray())
         file
     }
 
@@ -68,23 +68,42 @@ object ReadingDownload {
         pages: List<String>,
         onProgress: (Int, Int) -> Unit = { _, _ -> },
     ): Int = withContext(Dispatchers.IO) {
-        if (pages.isEmpty()) return@withContext 0
+        require(pages.isNotEmpty()) { "这一话没有图片" }
         val dir = comicDir(context, bookName, chapterName)
-        var done = 0
+        val marker = File(dir, ".complete")
+        marker.delete()
         pages.forEachIndexed { index, url ->
-            val target = File(dir, "%03d".format(index + 1) + ".jpg")
-            if (!target.exists() || target.length() == 0L) {
-                runCatching {
-                    val bytes = ReadingHttp.bytes(url)
-                    if (bytes.isNotEmpty()) {
-                        target.writeBytes(bytes)
-                        done += 1
-                    }
-                }
+            val target = File(dir, "${index + 1}.jpg")
+            if (target.length() == 0L) {
+                val bytes = ReadingHttp.bytes(url)
+                check(bytes.isNotEmpty()) { "第 ${index + 1} 页为空" }
+                writeAtomic(target, bytes)
             }
+            onProgress(index + 1, pages.size)
         }
-        onProgress(pages.size, pages.size)
-        done
+        writeAtomic(marker, pages.size.toString().toByteArray())
+        pages.size
+    }
+
+    fun localPages(context: Context, book: String, chapter: String): List<String>? {
+        val dir = File(File(comicsRoot(context), safeName(book)), safeName(chapter))
+        val count = File(dir, ".complete").takeIf { it.isFile }?.readText()?.toIntOrNull() ?: return null
+        if (count <= 0) return null
+        return (1..count).map {
+            val page = File(dir, "$it.jpg")
+            if (page.length() == 0L) return null
+            android.net.Uri.fromFile(page).toString()
+        }
+    }
+
+    private fun writeAtomic(file: File, bytes: ByteArray) {
+        val tmp = File(file.absolutePath + ".part")
+        try {
+            tmp.writeBytes(bytes)
+            check(tmp.renameTo(file)) { "无法保存 ${file.name}" }
+        } finally {
+            tmp.delete()
+        }
     }
 
     /** 下载一章音频（听书），已存在就跳过 */
@@ -93,15 +112,15 @@ object ReadingDownload {
         bookName: String,
         chapterName: String,
         url: String,
+        headers: Map<String, String> = emptyMap(),
     ): File = withContext(Dispatchers.IO) {
         val file = audioChapterFile(context, bookName, chapterName, url)
         if (file.exists() && file.length() > 0L) return@withContext file
-        val bytes = ReadingHttp.bytes(url, timeoutMs = 60000)
-        if (bytes.isEmpty()) throw IllegalStateException("没有拿到音频数据")
         val tmp = File(file.absolutePath + ".part")
-        tmp.writeBytes(bytes)
-        if (!tmp.renameTo(file)) {
-            file.writeBytes(bytes)
+        try {
+            ReadingHttp.download(url, headers, tmp)
+            check(tmp.renameTo(file)) { "音频保存失败" }
+        } finally {
             tmp.delete()
         }
         file
@@ -126,12 +145,12 @@ object ReadingDownload {
         root.listFiles().orEmpty().filter { it.isDirectory }.mapNotNull { dir ->
             val chapters = when (kind) {
                 DownloadKind.Comic.key -> dir.listFiles().orEmpty()
-                    .count { it.isDirectory && it.listFiles().orEmpty().any { file -> file.isFile && file.length() > 0L } }
-                DownloadKind.Audio.key -> dir.listFiles().orEmpty().count { it.isFile && it.length() > 0L }
+                    .count { it.isDirectory && File(it, ".complete").isFile }
+                DownloadKind.Audio.key -> dir.listFiles().orEmpty().count { it.isFile && it.extension != "part" && it.length() > 0L }
                 else -> dir.listFiles().orEmpty().count { it.isFile && it.name.endsWith(".txt") && it.length() > 0L }
             }
             val size = sizeRecursively(dir)
-            if (chapters <= 0 && size <= 0L) return@mapNotNull null
+            if (chapters <= 0) return@mapNotNull null
             DownloadedBook(kind, dir.name, chapters, size, dir.lastModified())
         }.sortedByDescending { it.updatedAt }
     }.getOrDefault(emptyList())
@@ -188,12 +207,19 @@ object ReadingDownload {
         }
     }
 
+    // 同名书按来源、同名章节按章节 ID 分开，后缀保留在 60 字符限制内。
+    fun storageName(label: String, key: String): String {
+        val suffix = java.util.UUID.nameUUIDFromBytes(key.toByteArray()).toString().take(12)
+        return safeName(label).take(47) + "-" + suffix
+    }
+
     fun safeName(raw: String): String =
         raw.trim()
             .replace(Regex("[\\\\/:*?\"<>|]"), "_")
             .replace(Regex("\\s+"), " ")
             .take(60)
             .trim()
+            .trimEnd('.')
 }
 
 /** 本机上已存在的下载（没有任务记录的老文件） */

@@ -3,6 +3,7 @@ package com.github.tvbox.osc.mobile.ext.audio.data
 import com.github.tvbox.osc.mobile.reading.data.ReadingItem
 import com.github.tvbox.osc.mobile.reading.data.ReadingSource
 import com.github.tvbox.osc.mobile.reading.data.site.ReadingSites
+import com.github.tvbox.osc.mobile.reading.data.site.SpecialKind
 import com.orhanobut.hawk.Hawk
 import org.json.JSONArray
 import org.json.JSONObject
@@ -35,10 +36,9 @@ object AudioStore {
     private const val KEY_FLOAT_Y = "audio_float_y"
     private const val KEY_NAMES = "audio_names_v1"
 
-    private val MARKERS = listOf("[听]", "[聽]")
 
-    /** 听书源 = 接口配置里站名带 [听] 的站点（[书] 是小说、[画] 是漫画，互不收） */
-    fun sources(): List<ReadingSource> = ReadingSites.all(MARKERS)
+    /** 当前接口下自动识别和手动归类的站源。 */
+    fun sources(): List<ReadingSource> = ReadingSites.all(SpecialKind.Audio)
 
     fun selectedSource(list: List<ReadingSource> = sources()): ReadingSource? {
         val key = read(KEY_SELECTED)

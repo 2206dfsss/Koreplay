@@ -5,6 +5,7 @@ import com.github.tvbox.osc.mobile.reading.data.site.DrpyReadingSite
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import org.json.JSONArray
 
 /** 一条可播放的音轨 */
 data class AudioTrack(val url: String, val title: String = "", val headers: Map<String, String> = emptyMap())
@@ -65,10 +66,14 @@ object AudioRepository {
             }
         }
         val title = json.optString("title").trim()
-        val url = json.optString("url").trim()
-            .ifBlank { json.optString("data").trim() }
-            .ifBlank { json.optJSONArray("url")?.optString(0).orEmpty().trim() }
-        if (url.isNotBlank()) return AudioTrack(url, title, header)
+        fun address(value: Any?): String? = when (value) {
+            is String -> value.trim().takeIf { it.startsWith("https://") || it.startsWith("http://") }
+            is JSONObject -> address(value.opt("url")) ?: address(value.opt("data"))
+            is JSONArray -> (0 until value.length()).firstNotNullOfOrNull { address(value.opt(it)) }
+            else -> null
+        }
+        val url = address(json)
+        if (url != null) return AudioTrack(url, title, header)
 
         val message = json.optString("msg").ifBlank { json.optString("error") }.trim()
         throw IllegalStateException(message.ifBlank { "接口没给出音频地址" })

@@ -15,9 +15,8 @@ import com.github.tvbox.osc.mobile.reading.data.ReadingDownload
 /**
  * 漫画扩展入口。类名固定为 `com.github.tvbox.osc.mobile.ext.<插件 id>.PluginEntry`，无参构造。
  *
- * 只登记底部导航的「漫画」tab：
- * 漫画源就是「设置 → 接口配置」里带 `[画]` 标记的站点，源的选择在漫画首页左上角的弹层里，
- * 不再单独做源管理页和设置入口。阅读器占整屏时通过 [NavTab.hideNavigation] 让宿主收起底部导航。
+ * 站源由「特殊源归类」统一管理，导航仅在有可用站源时显示。
+ * 全屏时通过 [NavTab.hideNavigation] 收起导航。
  */
 class PluginEntry : MobileExtension {
 
@@ -29,10 +28,9 @@ class PluginEntry : MobileExtension {
                 icon = Icons.Outlined.Image,
                 activeIcon = Icons.Rounded.Image,
                 order = 50,
-                hideNavigation = { ComicFullscreen.active },
             ) { bottomPadding ->
                 ComicTabScreen(bottomPadding = bottomPadding)
-            },
+            }.apply { hideNavigation = { ComicFullscreen.active } },
         )
         // 下载中心下漫画：本模块自己取图片并落盘
         registry.downloadWorker(

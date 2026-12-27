@@ -15,9 +15,8 @@ import com.github.tvbox.osc.mobile.reading.data.ReadingDownload
 /**
  * 小说扩展入口。类名固定为 `com.github.tvbox.osc.mobile.ext.<插件 id>.PluginEntry`，无参构造。
  *
- * 只登记底部导航的「小说」tab：
- * 小说源就是「设置 → 接口配置」里带 `[书]` 标记的站点，换源在小说首页左上角点源名。
- * 阅读器占整屏时通过 [NavTab.hideNavigation] 让宿主收起底部导航。
+ * 站源由「特殊源归类」统一管理，导航仅在有可用站源时显示。
+ * 全屏时通过 [NavTab.hideNavigation] 收起导航。
  */
 class PluginEntry : MobileExtension {
 
@@ -29,10 +28,9 @@ class PluginEntry : MobileExtension {
                 icon = Icons.Outlined.MenuBook,
                 activeIcon = Icons.Rounded.MenuBook,
                 order = 45,
-                hideNavigation = { NovelFullscreen.active },
             ) { bottomPadding ->
                 NovelTabScreen(bottomPadding = bottomPadding)
-            },
+            }.apply { hideNavigation = { NovelFullscreen.active } },
         )
         // 下载中心下小说：本体按 kind 分派到这里，本模块自己取正文并落盘
         registry.downloadWorker(

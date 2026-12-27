@@ -84,6 +84,7 @@ import com.github.tvbox.osc.mobile.reading.data.DownloadKind
 import com.github.tvbox.osc.mobile.reading.ui.DownloadCenterScreen
 import com.github.tvbox.osc.mobile.reading.ui.ReadingTocDrawer
 import com.github.tvbox.osc.mobile.reading.ui.TocEntry
+import com.github.tvbox.osc.mobile.reading.data.ReadingDownload
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -153,6 +154,19 @@ internal fun ComicReaderScreen(
         }
         error = null
         // 命中缓存直接出图，不闪加载态
+        val local = withContext(Dispatchers.IO) {
+            runCatching {
+                ReadingDownload.localPages(
+                    context, ReadingDownload.storageName(detail.item.name, src.key),
+                    ReadingDownload.storageName(current.name, current.id),
+                )
+            }.getOrNull()
+        }
+        if (local != null) {
+            pages = local
+            loading = false
+            return@LaunchedEffect
+        }
         val cached = ComicRepository.cachedPages(src, current.id)
         if (cached != null && cached.isNotEmpty()) {
             pages = cached

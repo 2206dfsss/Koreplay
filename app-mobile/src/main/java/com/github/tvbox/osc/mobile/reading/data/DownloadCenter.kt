@@ -15,7 +15,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Collections
 
 /** 下载的东西属于哪个模块 */
 enum class DownloadKind(val key: String, val label: String) {
@@ -77,7 +76,7 @@ data class DownloadTask(
  * 三模块共用的下载中心：排队 → 顺序下载 → 可暂停 / 继续 / 取消 / 删除。
  *
  * - 一次只跑一条任务，避免几十个请求把源打挂；
- * - 每下完一章都更新进度并落盘（Hawk），进程被杀也能续；
+ * - 每章更新进度，每五章或任务状态变化时保存进度；
  * - 暂停 / 取消是「软标记」，当前这一章下完才停，不会留下半个文件；
  * - 删除任务的同时把这本书已下到本机的文件删掉。
  */
@@ -95,8 +94,7 @@ object DownloadCenter {
     private var appContext: Context? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val writeLock = Mutex()
-    private val pauseFlags: MutableSet<String> = Collections.synchronizedSet(HashSet())
-    private val cancelFlags: MutableSet<String> = Collections.synchronizedSet(HashSet())
+    private val fileLock = Mutex()
     private var worker: Job? = null
     private var loaded = false
 
@@ -116,6 +114,7 @@ object DownloadCenter {
     /** 组合层第一次用到下载功能时调一下就行，重复调用是安全的 */
     fun bind(context: Context) = init(context)
 
+    @Synchronized
     fun init(context: Context) {
         appContext = context.applicationContext
         if (!loaded) {
@@ -132,6 +131,7 @@ object DownloadCenter {
 
     // ---------------- 入队 ----------------
 
+    @Synchronized
     fun enqueue(kind: DownloadKind, sourceKey: String, bookName: String, chapters: List<Pair<String, String>>) {
         if (chapters.isEmpty()) return
         val clean = chapters.filter { it.second.isNotBlank() }
@@ -166,7 +166,7 @@ object DownloadCenter {
                         kind = kind.key,
                         sourceKey = "",
                         bookName = book.bookName,
-                        scopeLabel = "本机  章 · ",
+                        scopeLabel = "本机 ${book.chapters} 章 · ${sizeText(book.size)}",
                         chapterNames = emptyList(),
                         chapterIds = emptyList(),
                         total = book.chapters,
@@ -179,7 +179,7 @@ object DownloadCenter {
                     )
                 }
             }
-            val owned = tasks.map { it.kind + "#" + ReadingDownload.safeName(it.bookName) }.toSet()
+            val owned = tasks.map { it.kind + "#" + ReadingDownload.storageName(it.bookName, it.sourceKey) }.toSet()
             diskItems = found
                 .filterNot { it.kind + "#" + it.bookName in owned }
                 .sortedByDescending { it.updatedAt }
@@ -188,16 +188,16 @@ object DownloadCenter {
 
     // ---------------- 控制 ----------------
 
+    @Synchronized
     fun pause(id: String) {
-        pauseFlags.add(id)
         update(id) {
             if (it.status == QUEUED || it.status == RUNNING) it.copy(status = PAUSED) else it
         }
+        persist()
     }
 
+    @Synchronized
     fun resume(id: String) {
-        pauseFlags.remove(id)
-        cancelFlags.remove(id)
         update(id) {
             if (it.status == PAUSED || it.status == FAILED || it.status == CANCELED) {
                 it.copy(status = QUEUED, message = "")
@@ -205,17 +205,20 @@ object DownloadCenter {
                 it
             }
         }
+        persist()
         kick()
     }
 
+    @Synchronized
     fun cancel(id: String) {
-        cancelFlags.add(id)
         update(id) {
             if (it.status == DONE) it else it.copy(status = CANCELED)
         }
+        persist()
     }
 
     /** 删除任务，并把这本书已下到本机的文件一起删掉 */
+    @Synchronized
     fun remove(id: String) {
         val onDisk = diskItems.firstOrNull { it.id == id }
         if (onDisk != null) {
@@ -225,13 +228,17 @@ object DownloadCenter {
             return
         }
         val target = tasks.firstOrNull { it.id == id } ?: return
-        cancelFlags.add(id)
-        pauseFlags.remove(id)
-        tasks = tasks.filterNot { it.id == id }
+        // 删除对话框确认的是整本书，避免其他章节任务指向已删除的文件。
+        tasks = tasks.filterNot {
+            it.kind == target.kind && it.bookName == target.bookName && it.sourceKey == target.sourceKey
+        }
         persist()
         val context = appContext ?: return
         scope.launch {
-            runCatching { ReadingDownload.deleteBook(context, target.kind, target.bookName) }
+            fileLock.withLock {
+                val storage = ReadingDownload.storageName(target.bookName, target.sourceKey)
+                ReadingDownload.deleteBook(context, target.kind, storage)
+            }
             rescanDisk()
         }
     }
@@ -244,6 +251,7 @@ object DownloadCenter {
         tasks.filter { it.status == PAUSED || it.status == FAILED }.forEach { resume(it.id) }
     }
 
+    @Synchronized
     fun clearFinished() {
         tasks = tasks.filterNot { it.status == DONE || it.status == CANCELED }
         persist()
@@ -256,55 +264,51 @@ object DownloadCenter {
 
     // ---------------- 队列 ----------------
 
+    @Synchronized
     private fun kick() {
         val context = appContext ?: return
         if (worker?.isActive == true) return
         worker = scope.launch {
-            DownloadRequestGuard.run {
-                while (true) {
-                    val next = tasks.firstOrNull { it.status == QUEUED } ?: break
-                    runTask(context, next.id)
-                }
+            while (true) {
+                val next = synchronized(this@DownloadCenter) {
+                    tasks.firstOrNull { it.status == QUEUED }.also {
+                        if (it == null) worker = null
+                    }
+                } ?: break
+                runTask(context, next.id)
             }
         }
     }
 
     private suspend fun runTask(context: Context, id: String) {
-        val start = tasks.firstOrNull { it.id == id } ?: return
-        if (start.status != QUEUED) return
-        update(id) { it.copy(status = RUNNING, message = "下载中") }
+        val start = synchronized(this) {
+            val queued = tasks.firstOrNull { it.id == id && it.status == QUEUED } ?: return
+            update(id) { it.copy(status = RUNNING, message = "下载中") }
+            queued
+        }
         var index = start.done
         while (index < start.total) {
-            if (cancelFlags.contains(id)) {
-                update(id) { it.copy(status = CANCELED, message = "") }
-                persist()
-                return
-            }
-            if (pauseFlags.contains(id)) {
-                update(id) { it.copy(status = PAUSED, message = "") }
-                persist()
-                return
-            }
             val name = start.chapterNames.getOrNull(index).orEmpty()
             val chapterId = start.chapterIds.getOrNull(index).orEmpty()
-            val outcome = runCatching { downloadOne(context, start, name, chapterId) }
-            if (outcome.isFailure) {
-                // 单章失败不整单作废：跳过继续，最后在 message 里留一句
-                val reason = outcome.exceptionOrNull()?.message?.takeIf(String::isNotBlank) ?: "单章失败"
-                update(id) {
-                    it.copy(
-                        done = index + 1,
-                        message = "第 ${index + 1} 章失败（$reason），继续下载",
-                    )
-                }
-            } else {
-                update(id) { it.copy(done = index + 1, message = "下载中") }
+            val outcome = fileLock.withLock {
+                if (tasks.none { it.id == id && it.running }) return
+                runCatching { downloadOne(context, start, name, chapterId) }
             }
+            if (outcome.isFailure) {
+                val reason = outcome.exceptionOrNull()?.message ?: "下载失败"
+                update(id) {
+                    if (it.status != RUNNING) it
+                    else it.copy(status = FAILED, message = "第 ${index + 1} 章失败（$reason），点击重试")
+                }
+                persist()
+                return
+            }
+            update(id) { it.copy(done = index + 1) }
             index += 1
             // 整本章节表可能几千条，落盘别每章都写，够 5 章或到末尾再存
             if (index % 5 == 0 || index >= start.total) persist()
         }
-        update(id) { it.copy(status = DONE, done = it.total, message = "已完成") }
+        update(id) { if (it.status == RUNNING) it.copy(status = DONE, message = "已完成") else it }
         persist()
     }
 
@@ -312,22 +316,25 @@ object DownloadCenter {
         // 各模块的下载能力由模块插件登记，宿主不直接引用模块代码
         val worker = MobileExtensions.registry.downloadWorkers.firstOrNull { it.kind == task.kind }
             ?: throw IllegalStateException("没装「${DownloadKind.of(task.kind).label}」插件，下不了这一类")
-        worker.download(context, task.sourceKey, task.bookName, name, chapterId)
+        worker.download(
+            context, task.sourceKey, ReadingDownload.storageName(task.bookName, task.sourceKey),
+            ReadingDownload.storageName(name, chapterId), chapterId,
+        )
     }
 
     // ---------------- 状态更新 / 持久化 ----------------
 
+    @Synchronized
     private fun update(id: String, block: (DownloadTask) -> DownloadTask) {
         tasks = tasks.map { if (it.id == id) block(it).copy(updatedAt = System.currentTimeMillis()) else it }
     }
 
     private fun persist() {
-        val snapshot = tasks
         scope.launch {
             writeLock.withLock {
                 runCatching {
                     val array = JSONArray()
-                    snapshot.forEach { task ->
+                    tasks.forEach { task ->
                         array.put(
                             JSONObject()
                                 .put("id", task.id)
@@ -380,9 +387,4 @@ object DownloadCenter {
             )
         }.sortedByDescending { it.createdAt }
     }.getOrDefault(emptyList())
-
-    /** 只是把「一次只跑一条」这件事收在一处，方便以后做全局开关 */
-    private object DownloadRequestGuard {
-        suspend fun run(block: suspend () -> Unit) = block()
-    }
 }

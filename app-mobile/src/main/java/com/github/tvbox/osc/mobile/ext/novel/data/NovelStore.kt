@@ -7,6 +7,7 @@ import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.reading.data.ReadingItem
 import com.github.tvbox.osc.mobile.reading.data.ReadingSource
 import com.github.tvbox.osc.mobile.reading.data.site.ReadingSites
+import com.github.tvbox.osc.mobile.reading.data.site.SpecialKind
 import com.orhanobut.hawk.Hawk
 import org.json.JSONArray
 import org.json.JSONObject
@@ -122,12 +123,10 @@ object NovelStore {
     private const val KEY_TTS_ENGINE = "novel_tts_engine"
     private const val KEY_TTS_SPEED = "novel_tts_speed"
 
-    private val MARKERS = listOf("[书]", "[書]")
-
     // ---------------- 源 ----------------
 
-    /** 小说源 = 接口配置里站名带 [书] 的站点（[听] 是听书、[画] 是漫画，互不收） */
-    fun sources(): List<ReadingSource> = ReadingSites.all(MARKERS)
+    /** 当前接口下自动识别和手动归类的站源。 */
+    fun sources(): List<ReadingSource> = ReadingSites.all(SpecialKind.Novel)
 
     fun selectedSource(list: List<ReadingSource> = sources()): ReadingSource? {
         val key = read(KEY_SELECTED)

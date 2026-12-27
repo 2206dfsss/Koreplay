@@ -46,8 +46,9 @@ object TvBoxApiSite {
         val filters = runCatching { root?.let(ReadingFilters::parse) ?: emptyMap() }.getOrDefault(emptyMap())
         val firstClass = classes.firstOrNull()?.id.orEmpty()
         val items = runCatching { listOf(source, firstClass, 1).items }.getOrDefault(emptyList())
-        if (items.isNotEmpty() || classes.isNotEmpty()) {
-            return ComicHome(classes = classes, items = items, filters = filters)
+        val initial = items.ifEmpty { parseItems(source, root) }
+        if (initial.isNotEmpty() || classes.isNotEmpty()) {
+            return ComicHome(classes = classes, items = initial, filters = filters)
         }
         // 有些接口不支持 filter=true，退回成"首页列表"
         val fallback = runCatching { request(source, "ac=list&t=&pg=1") }.getOrNull()
@@ -172,6 +173,7 @@ object TvBoxApiSite {
         if (pageCount <= 0) pageCount = json?.optInt("page_count") ?: 0
         // drpy 默认给 9999，别让它变成真的无限翻页
         if (pageCount > 500) pageCount = if (items.size >= 10) 500 else page
+        if (pageCount <= 0 && items.size >= 10) pageCount = page + 1
         if (pageCount < page) pageCount = page
         return ComicPageResult(items = items, page = page, pageCount = pageCount)
     }

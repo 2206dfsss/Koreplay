@@ -151,6 +151,8 @@ internal class AudioHomeState {
     fun selectSource(next: ReadingSource) {
         if (source?.key == next.key) return
         source = next
+        filters = emptyMap()
+        filterSel = emptyMap()
         AudioStore.selectSource(next)
         tab = ""
         items = emptyList()
@@ -161,34 +163,43 @@ internal class AudioHomeState {
         page = 1
     }
 
+    private var requestId = 0L
+
     suspend fun load(reset: Boolean) {
         val src = source ?: return
-        if (loading) return
+        if (loading && !reset) return
+        val request = ++requestId
         loading = true
         error = null
         val target = if (reset) 1 else page + 1
         try {
             if (tab.isBlank()) {
                 val home = AudioRepository.home(src)
+                if (request != requestId || src != source) return
                 classes = home.classes
                 filters = home.filters
-                items = home.items
+                items = home.items.distinctBy { it.id }
                 page = 1
                 more = false
             } else {
-                apply(AudioRepository.category(src, tab, target, ext()), reset)
+                val result = AudioRepository.category(src, tab, target, ext())
+                if (request == requestId && src == source) apply(result, reset)
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
+            if (request != requestId || src != source) return
             error = e.message?.takeIf(String::isNotBlank) ?: "加载失败，请检查听书源地址"
         } finally {
-            loading = false
+            if (request == requestId) loading = false
         }
     }
 
     private fun apply(result: ReadingPageResult, reset: Boolean) {
-        items = if (reset) result.items else items + result.items
+        val before = if (reset) 0 else items.size
+        items = (if (reset) result.items else items + result.items).distinctBy { it.id }
         page = result.page
-        more = result.items.isNotEmpty() && result.pageCount > result.page
+        more = items.size > before && result.pageCount > result.page
     }
 }
 
@@ -261,7 +272,7 @@ internal fun AudioHomeScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    text = "当前接口配置里没有听书站点。\n去「设置 → 接口配置」换成带 [听] 站点的配置，再回来即可。",
+                    text = "当前接口配置里没有听书站点。\n可在「设置 → 特殊源归类 → 听书」中添加站源。",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

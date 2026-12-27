@@ -154,6 +154,8 @@ internal class ComicHomeState {
     fun selectSource(next: ComicSource) {
         if (source?.key == next.key) return
         source = next
+        filters = emptyMap()
+        filterSel = emptyMap()
         ComicStore.selectSource(next)
         tab = ""
         items = emptyList()
@@ -164,34 +166,43 @@ internal class ComicHomeState {
         page = 1
     }
 
+    private var requestId = 0L
+
     suspend fun load(reset: Boolean) {
         val src = source ?: return
-        if (loading) return
+        if (loading && !reset) return
+        val request = ++requestId
         loading = true
         error = null
         val target = if (reset) 1 else page + 1
         try {
             if (tab.isBlank()) {
                 val home = ComicRepository.home(src)
+                if (request != requestId || src != source) return
                 classes = home.classes
                 filters = home.filters
-                items = home.items
+                items = home.items.distinctBy { it.id }
                 page = 1
                 more = false
             } else {
-                apply(ComicRepository.category(src, tab, target, ext()), reset)
+                val result = ComicRepository.category(src, tab, target, ext())
+                if (request == requestId && src == source) apply(result, reset)
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
+            if (request != requestId || src != source) return
             this.error = error.message?.takeIf { it.isNotBlank() } ?: "加载失败，请检查漫画源地址"
         } finally {
-            loading = false
+            if (request == requestId) loading = false
         }
     }
 
     private fun apply(result: ComicPageResult, reset: Boolean) {
-        items = if (reset) result.items else items + result.items
+        val before = if (reset) 0 else items.size
+        items = (if (reset) result.items else items + result.items).distinctBy { it.id }
         page = result.page
-        more = result.items.isNotEmpty() && result.pageCount > result.page
+        more = items.size > before && result.pageCount > result.page
     }
 }
 
@@ -276,7 +287,7 @@ internal fun ComicHomeScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    text = "当前接口配置里没有漫画站点。\n去「设置 → 接口配置」换成带 [画] 站点的配置，再回来即可。",
+                    text = "当前接口配置里没有漫画站点。\n可在「设置 → 特殊源归类 → 漫画」中添加站源。",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

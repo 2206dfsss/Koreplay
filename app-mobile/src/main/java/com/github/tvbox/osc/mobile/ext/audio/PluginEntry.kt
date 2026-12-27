@@ -18,9 +18,8 @@ import com.github.tvbox.osc.mobile.reading.data.ReadingDownload
 /**
  * 听书扩展入口。类名固定为 `com.github.tvbox.osc.mobile.ext.<插件 id>.PluginEntry`，无参构造。
  *
- * 只登记底部导航的「听书」tab：
- * 听书源就是「设置 → 接口配置」里带 `[听]` 标记的站点，换源在听书首页左上角点源名。
- * 播放器占整屏时通过 [NavTab.hideNavigation] 让宿主收起底部导航。
+ * 站源由「特殊源归类」统一管理，导航仅在有可用站源时显示。
+ * 全屏时通过 [NavTab.hideNavigation] 收起导航。
  */
 class PluginEntry : MobileExtension {
 
@@ -32,10 +31,9 @@ class PluginEntry : MobileExtension {
                 icon = Icons.Outlined.Headphones,
                 activeIcon = Icons.Rounded.Headphones,
                 order = 55,
-                hideNavigation = { AudioFullscreen.active },
             ) { bottomPadding ->
                 AudioTabScreen(bottomPadding = bottomPadding)
-            },
+            }.apply { hideNavigation = { AudioFullscreen.active } },
         )
         // 听书悬浮播放条：挂到宿主的根层，切 tab 也不消失；点它跳回听书 tab
         registry.rootOverlay(
@@ -56,7 +54,7 @@ class PluginEntry : MobileExtension {
                 val source = AudioStore.sources().firstOrNull { it.key == sourceKey }
                     ?: throw IllegalStateException("找不到听书源")
                 val track = AudioRepository.track(source, chapterId)
-                ReadingDownload.saveAudioChapter(context, bookName, chapterName, track.url)
+                ReadingDownload.saveAudioChapter(context, bookName, chapterName, track.url, track.headers)
             },
         )
     }

@@ -142,9 +142,9 @@ internal fun DownloadCenterScreen(
                 modifier = Modifier.fillMaxWidth(0.9f),
             ) {
                 Column(Modifier.padding(18.dp)) {
-                    Text("删除这个任务？", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("删除这本书的全部下载？", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Text(
-                        text = "「${task.bookName}」已下到本机的 ${task.kindEnum.label} 文件会一起删掉，源站上的内容不受影响。",
+                        text = "「${task.bookName}」已下到本机的 ${task.kindEnum.label} 文件和同源同名的下载任务会一起删掉，源站上的内容不受影响。",
                         modifier = Modifier.padding(top = 6.dp),
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

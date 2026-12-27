@@ -14,6 +14,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.github.tvbox.osc.mobile.reading.data.ReadingChapter
 import com.github.tvbox.osc.mobile.reading.data.ReadingDownload
 import com.github.tvbox.osc.mobile.reading.data.ReadingItem
@@ -24,6 +26,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -37,6 +42,7 @@ object AudioPlayback {
 
     private var player: ExoPlayer? = null
     private var appContext: Context? = null
+    private var loadJob: Job? = null
     private var scope: CoroutineScope? = null
     private var pendingSeek = 0L
     private var tick = 0
@@ -155,7 +161,10 @@ object AudioPlayback {
         index: Int,
         startMs: Long = 0L,
     ) {
+        if (list.isEmpty()) return
         val p = ensure(context)
+        p.pause()
+        saveProgress()
         val resolvedKey = sourceKey.ifBlank { target.sourceKey }
         // 列表接口经常不带封面，详情页/书架/进度里存过的话用它兜底，播放页大封面才不会空着
         val cover = target.cover.ifBlank {
@@ -181,6 +190,9 @@ object AudioPlayback {
     private fun load(index: Int, startMs: Long) {
         val target = chapters.getOrNull(index) ?: return
         val p = player ?: return
+        loadJob?.cancel()
+        p.stop()
+        p.clearMediaItems()
         chapterIndex = index
         error = null
         buffering = true
@@ -189,12 +201,18 @@ object AudioPlayback {
         duration = 0L
         val bookItem = item ?: return
         val work = scope ?: return
-        work.launch {
+        loadJob = work.launch {
             // 下到本机的音频优先播，省流量也稳（「下载管理」里下的就是这些）
             val local = runCatching {
                 val ctx = appContext ?: return@runCatching null
-                withContext(Dispatchers.IO) { ReadingDownload.localAudio(ctx, bookItem.name, target.name) }
+                withContext(Dispatchers.IO) {
+                    ReadingDownload.localAudio(
+                        ctx, ReadingDownload.storageName(bookItem.name, bookItem.sourceKey),
+                        ReadingDownload.storageName(target.name, target.id),
+                    )
+                }
             }.getOrNull()
+            ensureActive()
             if (local != null && local.exists() && local.length() > 0L) {
                 p.setMediaItem(MediaItem.fromUri(Uri.fromFile(local).toString()))
                 p.setPlaybackSpeed(speed)
@@ -212,11 +230,18 @@ object AudioPlayback {
             val track = runCatching {
                 withContext(Dispatchers.IO) { AudioRepository.track(source, target.id) }
             }.getOrElse { throwable ->
+                ensureActive()
                 error = throwable.message?.takeIf(String::isNotBlank) ?: "取音频地址失败"
                 buffering = false
                 return@launch
             }
-            p.setMediaItem(MediaItem.fromUri(track.url))
+            val media = MediaItem.fromUri(track.url)
+            if (track.headers.isEmpty()) {
+                p.setMediaItem(media)
+            } else {
+                val http = DefaultHttpDataSource.Factory().setDefaultRequestProperties(track.headers)
+                p.setMediaSource(DefaultMediaSourceFactory(http).createMediaSource(media))
+            }
             p.setPlaybackSpeed(speed)
             p.prepare()
             p.playWhenReady = true
@@ -282,6 +307,8 @@ object AudioPlayback {
             player?.release()
         }
         player = null
+        scope?.cancel()
+        loadJob = null
         scope = null
         item = null
         chapters = emptyList()

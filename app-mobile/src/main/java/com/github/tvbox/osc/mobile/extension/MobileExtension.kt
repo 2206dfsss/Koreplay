@@ -77,11 +77,12 @@ class NavTab(
     val visible: () -> Boolean = { true },
     /** 打开软件时直接进这个 tab（要求同时可见） */
     val openAtStartup: () -> Boolean = { false },
-    /** 返回 true 时收起底部/侧边导航，供阅读器等需要整屏的内容使用；每次重组都会读取 */
-    val hideNavigation: () -> Boolean = { false },
     /** [bottomPadding] 是底栏需要让出的高度 */
     val content: @Composable (bottomPadding: Dp) -> Unit,
-)
+) {
+    // 保留旧插件使用的构造签名（含 Kotlin 默认参数）。
+    var hideNavigation: () -> Boolean = { false }
+}
 
 /** 弹出一层盖住整页的内容；回调参数是关闭它的方法 */
 typealias OverlayHost = (content: @Composable (dismiss: () -> Unit) -> Unit) -> Unit
