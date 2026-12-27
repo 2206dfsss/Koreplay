@@ -121,16 +121,21 @@ internal class ComicHomeState {
         if (started) {
             refreshLocal()
             // 接口配置可能在别处被换掉：每次回来重读一次源，换了就重新加载
-            val before = source?.key
+            val previous = source
             reloadSources()
-            if (source?.key != before) {
+            if (source != previous) {
+                filterSel = emptyMap()
+                filters = emptyMap()
                 tab = ""
                 items = emptyList()
                 classes = emptyList()
                 page = 1
                 more = false
                 error = null
-                if (source != null) load(true)
+            }
+            // 浮窗跳转或切页可能取消首次加载，返回时不能把空目录当作已加载。
+            if (source != null && !loading && (source != previous || (items.isEmpty() && classes.isEmpty()))) {
+                load(true)
             }
             return
         }

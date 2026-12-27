@@ -127,17 +127,22 @@ internal class NovelHomeState {
     suspend fun start() {
         if (started) {
             shelf = NovelStore.shelf()
-            val before = source?.key
+            val previous = source
             sources = NovelStore.sources()
-            source = sources.firstOrNull { it.key == before } ?: NovelStore.selectedSource(sources)
-            if (source?.key != before) {
+            source = sources.firstOrNull { it.key == previous?.key } ?: NovelStore.selectedSource(sources)
+            if (source != previous) {
+                filterSel = emptyMap()
+                filters = emptyMap()
                 tab = ""
                 items = emptyList()
                 classes = emptyList()
                 page = 1
                 more = false
                 error = null
-                if (source != null) load(true)
+            }
+            // 浮窗跳转或切页可能取消首次加载，返回时不能把空目录当作已加载。
+            if (source != null && !loading && (source != previous || (items.isEmpty() && classes.isEmpty()))) {
+                load(true)
             }
             return
         }

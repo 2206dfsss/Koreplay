@@ -148,6 +148,7 @@ class ReadingRegressionTest {
             assertFalse(AudioPlayback.playing)
         } finally {
             instrumentation.runOnMainSync { AudioPlayback.stop() }
+            com.github.tvbox.osc.mobile.ext.audio.data.AudioStore.removeProgress(book, book)
             ReadingDownload.deleteBook(context, "audio", key)
         }
     }

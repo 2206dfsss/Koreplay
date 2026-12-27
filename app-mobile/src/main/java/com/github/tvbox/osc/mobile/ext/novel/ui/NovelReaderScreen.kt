@@ -101,6 +101,7 @@ import com.github.tvbox.osc.mobile.reading.data.ReadingSource
 import com.github.tvbox.osc.mobile.reading.data.ReadingDownload
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -281,11 +282,12 @@ internal fun NovelReaderScreen(
 
     // 恢复位置：首次进章按记录的百分比滚；之后改字号/行距/字体时按当前阅读位置重新定位
     LaunchedEffect(chapterIndex, content, fontSize, lineHeight, fontKey) {
+        if (content == null) return@LaunchedEffect
         val max0 = scroll.maxValue
         val wanted = when {
             restartAtTop -> 0
             pendingOffset > 0 -> pendingOffset
-            max0 > 0 -> scroll.value * 1000 / max0
+            max0 in 1 until Int.MAX_VALUE -> (scroll.value * 1000L / max0).toInt()
             else -> 0
         }
         if (wanted <= 0) {
@@ -295,9 +297,9 @@ internal fun NovelReaderScreen(
             return@LaunchedEffect
         }
         val max = withTimeoutOrNull(2500) {
-            snapshotFlow { scroll.maxValue }.first { it > 0 }
+            snapshotFlow { scroll.maxValue }.first { it in 1 until Int.MAX_VALUE }
         } ?: return@LaunchedEffect
-        scroll.scrollTo((max * wanted / 1000f).toInt().coerceIn(0, max))
+        scroll.scrollTo((max * wanted.toLong() / 1000).toInt().coerceIn(0, max))
         restartAtTop = false
         pendingOffset = 0
     }
@@ -328,10 +330,11 @@ internal fun NovelReaderScreen(
         if (content == null) return@LaunchedEffect
         snapshotFlow { scroll.value to scroll.maxValue }
             .distinctUntilChanged()
-            .collect { (value, max) ->
+            .collectLatest { (value, max) ->
+                if (max == Int.MAX_VALUE) return@collectLatest
                 delay(1200)
-                val current = chapters.getOrNull(chapterIndex) ?: return@collect
-                val offset = if (max > 0) value * 1000 / max else 0
+                val current = chapters.getOrNull(chapterIndex) ?: return@collectLatest
+                val offset = if (max > 0) (value * 1000L / max).toInt() else 0
                 NovelStore.saveProgress(detail.item, current.id, current.name, chapterIndex, offset)
             }
     }

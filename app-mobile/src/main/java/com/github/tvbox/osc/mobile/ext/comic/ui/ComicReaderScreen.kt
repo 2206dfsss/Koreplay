@@ -86,11 +86,8 @@ import com.github.tvbox.osc.mobile.reading.ui.ReadingTocDrawer
 import com.github.tvbox.osc.mobile.reading.ui.TocEntry
 import com.github.tvbox.osc.mobile.reading.data.ReadingDownload
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
@@ -98,10 +95,10 @@ import kotlinx.coroutines.withContext
  *
  * 加载慢的处理：
  * 1. 章节图片列表带内存缓存（[ComicRepository]），退出去再进来不重复请求；
- * 2. 图集一到手就在后台按「预加载并发数」把整话图片灌进 coil 缓存，滚动时基本直接出图；
+ * 2. 按设置预加载当前页之后的图片；
  * 3. 顺手预热下一话的图片列表，点「下一话」不用再等一次接口。
  *
- * 顶栏有「目录」和设置入口（阅读模式、预加载并发），底部是上一话 / 下一话。
+ * 顶栏有「目录」和设置入口（阅读模式、预加载页数），底部是上一话 / 下一话。
  */
 @Composable
 internal fun ComicReaderScreen(
@@ -192,28 +189,15 @@ internal fun ComicReaderScreen(
         ComicRepository.prefetch(src, next.id)
     }
 
-    // 图片预取：按设置的并发数把整话图片灌进 coil 缓存
-    LaunchedEffect(pages, preload) {
+    // 只预取视口后面的几页，长章节不会一次性排队数百个请求。
+    LaunchedEffect(pages, preload, shownPage) {
         if (preload <= 0 || pages.isEmpty()) return@LaunchedEffect
         val widthPx = context.resources.displayMetrics.widthPixels
         val loader = context.imageLoader
-        val permit = Semaphore(preload)
-        withContext(Dispatchers.IO) {
-            coroutineScope {
-                pages.forEach { url ->
-                    launch {
-                        permit.withPermit {
-                            runCatching {
-                                loader.execute(
-                                    ImageRequest.Builder(context)
-                                        .data(url)
-                                        .size(widthPx)
-                                        .build(),
-                                )
-                            }
-                        }
-                    }
-                }
+        val first = (shownPage + 1).coerceAtMost(pages.size)
+        pages.subList(first, (first + preload).coerceAtMost(pages.size)).forEach { url ->
+            launch {
+                loader.execute(ImageRequest.Builder(context).data(url).size(widthPx).build())
             }
         }
     }
@@ -399,6 +383,7 @@ internal fun ComicReaderScreen(
                 tocOpen = false
                 if (index != chapterIndex) {
                     chapterIndex = index
+                    shownPage = 0
                     pendingPage = 0
                     zoomed = false
                 }
@@ -411,6 +396,7 @@ internal fun ComicReaderScreen(
             mode = mode,
             preload = preload,
             onMode = {
+                pendingPage = shownPage
                 mode = it
                 ComicStore.setReaderMode(it)
                 zoomed = false
@@ -462,7 +448,7 @@ private fun ComicTool(icon: androidx.compose.ui.graphics.vector.ImageVector, lab
     }
 }
 
-/** 阅读设置：阅读模式 + 图片预加载并发 */
+/** 阅读设置：阅读模式 + 图片预加载页数 */
 @Composable
 private fun ComicSettingDialog(
     mode: ComicReaderMode,
@@ -495,7 +481,7 @@ private fun ComicSettingDialog(
                 }
 
                 Text(
-                    text = "图片预加载（并发越多越快，越费流量）",
+                    text = "预加载页数（越多越费流量）",
                     modifier = Modifier.padding(top = 16.dp, bottom = 6.dp),
                     fontSize = 13.sp,
                 )
@@ -672,7 +658,10 @@ private fun ZoomableImage(
     var scale by remember(url) { mutableStateOf(1f) }
     var offset by remember(url) { mutableStateOf(Offset.Zero) }
     val context = LocalContext.current
-    val widthPx = remember(context) { context.resources.displayMetrics.widthPixels }
+    val widthPx = context.resources.displayMetrics.widthPixels
+    var attempt by remember(url) { mutableIntStateOf(0) }
+    var loaded by remember(url, attempt) { mutableStateOf(false) }
+    var failed by remember(url, attempt) { mutableStateOf(false) }
 
     Box(
         modifier
@@ -703,14 +692,25 @@ private fun ZoomableImage(
                 translationY = offset.y
             },
     ) {
-        AsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(url)
-                .size(widthPx)
-                .build(),
-            contentDescription = null,
-            modifier = imageModifier,
-            contentScale = contentScale,
-        )
+        // 未解码时保留占位高度，避免列表把未加载的整话测量成零高度。
+        if (!loaded) {
+            Box(
+                imageModifier.then(if (contentScale == ContentScale.FillWidth) Modifier.height(280.dp) else Modifier)
+                    .clickable(enabled = failed) { attempt++ },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(if (failed) "图片加载失败，点击重试" else "加载中…", color = Color.Gray)
+            }
+        }
+        androidx.compose.runtime.key(url, attempt) {
+            AsyncImage(
+                model = ImageRequest.Builder(context).data(url).size(widthPx).build(),
+                contentDescription = null,
+                modifier = imageModifier,
+                contentScale = contentScale,
+                onSuccess = { loaded = true },
+                onError = { failed = true },
+            )
+        }
     }
 }
