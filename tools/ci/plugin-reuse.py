@@ -6,6 +6,10 @@ def check_rolling_upgrade(published, selected, verifier):
     failures = []
     for consumers, providers in ((published, selected), (selected, published)):
         for key, consumer in consumers.items():
+            # A first-time extension installation can require the updated UI.
+            # It cannot already be present during the upgrade.
+            if key not in published and consumer.get("kind") == "extension":
+                continue
             identity, abi = key.split("/")
             for dependency, required in consumer["compatibility"]["imports"].items():
                 if dependency in ("host", identity):
