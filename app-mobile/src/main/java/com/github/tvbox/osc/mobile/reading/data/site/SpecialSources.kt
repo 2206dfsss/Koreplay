@@ -18,7 +18,7 @@ enum class SpecialKind(
     private val markers: List<String>,
     private val tags: Set<String>,
 ) {
-    Drama("短剧", "shortDrama", "[短]", emptyList(), emptySet()),
+    Drama("短剧", "shortDrama", "短", emptyList(), emptySet()),
     Novel("小说", "ext:novel.main", "[书]", listOf("[书]", "[書]", "[小说]", "[小說]"), setOf("小说", "小說", "novel")),
     Comic("漫画", "ext:comic.main", "[画]", listOf("[画]", "[畫]", "[漫画]", "[漫畫]"), setOf("漫画", "漫畫", "comic", "manga")),
     Audio("听书", "ext:audio.main", "[听]", listOf("[听]", "[聽]", "[听书]", "[聽書]"), setOf("听书", "聽書", "有声书", "有聲書", "audio", "audiobook"));

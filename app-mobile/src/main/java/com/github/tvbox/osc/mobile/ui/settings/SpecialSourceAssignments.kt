@@ -81,7 +81,7 @@ fun SpecialSourceAssignments(
     val manual = remember(all, kind) { all.filterNot(kind::automatic) }
     val manualCount = manual.count { it.key in selected }
     val guide = if (kind == SpecialKind.Drama) {
-        "名称含 [短] 或声明为短剧的源会自动加入。手动归类仅对当前接口生效。"
+        "名称含“短”或声明为短剧的源会自动加入。手动归类仅对当前接口生效。"
     } else {
         "自动识别声明为${kind.label}的源和带 ${kind.marker} 的 /api/ 站点。可手动加入兼容的 HTTP 接口，仅对当前配置生效。"
     }
