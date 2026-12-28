@@ -71,6 +71,7 @@ public class SimpleSubtitleView extends TextView
 
     private TextView backGroundText = null;//用于描边的TextView
     private boolean lyricMode;
+    private OnSubtitleChangeListener mSubtitleChangeObserver;
 
     public SimpleSubtitleView(final Context context) {
         super(context);
@@ -104,6 +105,9 @@ public class SimpleSubtitleView extends TextView
 
     @Override
     public void onSubtitleChanged(@Nullable final Subtitle subtitle) {
+        if (mSubtitleChangeObserver != null) {
+            mSubtitleChangeObserver.onSubtitleChanged(subtitle);
+        }
         if (subtitle == null) {
             setText(EMPTY_TEXT);
             return;
@@ -159,6 +163,11 @@ public class SimpleSubtitleView extends TextView
 
     public void setLyricMode(boolean lyricMode) {
         this.lyricMode = lyricMode;
+    }
+
+    /** 额外观察当前字幕行，不替换视图自身对字幕引擎的监听。 */
+    public void setSubtitleChangeObserver(OnSubtitleChangeListener listener) {
+        mSubtitleChangeObserver = listener;
     }
 
     public String getPlaySubtitleCacheKey() {
