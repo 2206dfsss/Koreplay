@@ -58,6 +58,7 @@ object AggregatedSearch {
     fun group(
         items: List<VodItem>,
         keyword: String,
+        actionSources: Set<String> = emptySet(),
         healthScore: (String) -> Int = { 50 },
     ): List<AggregatedGroup> {
         if (items.isEmpty()) return emptyList()
@@ -72,24 +73,29 @@ object AggregatedSearch {
 
         // 第一遍：年份明确的按弱身份分组；年份缺失的先挂起
         val groups = LinkedHashMap<String, MutableList<VodItem>>()
-        val pendingNoYear = ArrayList<VodItem>()
+        val pendingNoYear = ArrayList<Pair<String, VodItem>>()
+        // 每个标题和季号只记录一个明确年份，空串表示多个年份有歧义。
+        val uniqueYear = HashMap<String, String>()
         for (item in items) {
             val title = normalizeTitle(item.name)
-            if (title.isEmpty() || item.isCategoryEntry) {
+            if (title.isEmpty() || item.isCategoryEntry || item.tag == "action" ||
+                !item.action.isNullOrBlank() || item.sourceKey in actionSources) {
                 // 纯符号名与文件夹/分类入口不参与合并
                 groups.getOrPut("solo:${item.sourceKey}:${item.id}") { mutableListOf() } += item
                 continue
             }
-            if (item.year <= 0) { pendingNoYear += item; continue }
-            val key = "title:$title:${item.year}:s${seasonOf(item.name)}"
+            val identity = "title:$title:s${seasonOf(item.name)}"
+            if (item.year <= 0) {
+                pendingNoYear += identity to item
+                continue
+            }
+            val key = "$identity:${item.year}"
+            val previous = uniqueYear[identity]
+            uniqueYear[identity] = if (previous == null || previous == key) key else ""
             groups.getOrPut(key) { mutableListOf() } += item
         }
-        // 第二遍：无年份条目只并入唯一候选组（同标题同季），多候选则自成一组防串剧
-        for (item in pendingNoYear) {
-            val title = normalizeTitle(item.name)
-            val season = seasonOf(item.name)
-            val candidates = groups.keys.filter { it.startsWith("title:$title:") && it.endsWith(":s$season") }
-            val key = if (candidates.size == 1) candidates[0] else "title:$title:0:s$season"
+        for ((identity, item) in pendingNoYear) {
+            val key = uniqueYear[identity].orEmpty().ifEmpty { "$identity:0" }
             groups.getOrPut(key) { mutableListOf() } += item
         }
 

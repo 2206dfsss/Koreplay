@@ -8,8 +8,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.catvod.crawler.JsLoader
 import com.github.tvbox.osc.api.ApiConfig
+import com.github.tvbox.osc.bean.AbsXml
+import com.github.tvbox.osc.bean.Movie
 import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.util.HistoryHelper
+import com.github.tvbox.osc.mobile.data.action.MobileActionHandler
 import com.github.tvbox.osc.mobile.data.health.HealthEvent
 import com.github.tvbox.osc.mobile.data.health.SourceHealthStore
 import com.github.tvbox.osc.mobile.data.search.AggregatedGroup
@@ -45,6 +48,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
+
+// XML 的空 <list/> 会被解析为有 movie、无 videoList，依然属于有效响应。
+internal fun AbsXml?.searchVideos(): List<Movie.Video>? =
+    this?.takeUnless { it.searchFailed }?.movie?.let { it.videoList.orEmpty() }
 
 /** 一个站源的搜索结果，先返回的先显示 */
 data class SourceSearchEntry(
@@ -223,7 +230,7 @@ class SearchViewModel : ViewModel() {
     }
 
     fun clearInput() {
-        suggestJob?.cancel()
+        reset()
         _state.update {
             it.copy(
                 input = "", keyword = "", searching = false,
@@ -262,6 +269,7 @@ class SearchViewModel : ViewModel() {
 
     /** 起一轮新搜索：通过 shutdownNow + cancel 停止上一轮后重新排队 */
     private fun beginSearch(word: String, restrictSourceKey: String?) {
+        cancelAggregation()
         stopSearchRuntime()
         cancelNetwork()
         synchronized(waitingTasks) { waitingTasks.clear() }
@@ -299,6 +307,7 @@ class SearchViewModel : ViewModel() {
                 aggregated = emptyList(), aggregatedGroups = emptyList(),
             )
         }
+        actionSources = toSearch.filter { MobileActionHandler.isActionApi(it.api) }.map { it.key }.toSet()
         val token = nextToken()
         val tasks = toSearch.map { SearchTask(it.key, it.name, word, token) }
         pendingKeys.addAll(tasks.map { it.sourceKey })
@@ -455,10 +464,10 @@ class SearchViewModel : ViewModel() {
         val xml = source.detailFallbackSearchResult.request {
             withContext(crawler) { source.getDetailFallbackSearch(sourceKey, word, token) }
         }
-        xml?.movie?.videoList.orEmpty()
-            .filter { !it.id.isNullOrBlank() }
-            .distinctBy { it.id }
-            .map { video ->
+        xml.searchVideos()
+            ?.filter { !it.id.isNullOrBlank() }
+            ?.distinctBy { it.id }
+            ?.map { video ->
                 VodItem(
                     id = video.id.orEmpty(),
                     name = video.name.orEmpty(),
@@ -487,18 +496,41 @@ class SearchViewModel : ViewModel() {
             if (items.isNotEmpty() && tabs.none { it.first == task.sourceKey }) {
                 tabs.add(task.sourceKey to task.sourceName)
             }
-            // 「全部」聚合：同作品跨源合并去重，只展示代表条目，组内条目保留供选源。
-            // 空结果源不改变聚合，跳过重算。
-            val groups = if (items.isEmpty()) st.aggregatedGroups else AggregatedSearch.group(
-                items = results.values.flatMap { it.items },
-                keyword = st.keyword,
-                healthScore = { SourceHealthStore.scoreOf(it) },
-            )
-            st.copy(
-                results = results, tabs = tabs,
-                aggregated = groups.map { it.representative },
-                aggregatedGroups = groups,
-            )
+            st.copy(results = results, tabs = tabs)
+        }
+        if (items.isNotEmpty()) scheduleAggregation()
+    }
+
+    private var actionSources: Set<String> = emptySet()
+    private var aggregationJob: kotlinx.coroutines.Job? = null
+    private var aggregationDirty = false
+
+    private fun cancelAggregation() {
+        aggregationJob?.cancel()
+        aggregationJob = null
+        aggregationDirty = false
+    }
+
+    // 主线程串行提交快照，计算期间到达的回包合并到下一次计算。
+    private fun scheduleAggregation() {
+        aggregationDirty = true
+        if (aggregationJob?.isActive == true) return
+        aggregationJob = viewModelScope.launch {
+            while (aggregationDirty) {
+                aggregationDirty = false
+                val snapshot = _state.value
+                val actions = actionSources
+                val groups = withContext(Dispatchers.Default) {
+                    AggregatedSearch.group(
+                        items = snapshot.results.values.flatMap { it.items },
+                        keyword = snapshot.keyword,
+                        actionSources = actions,
+                        healthScore = SourceHealthStore::scoreOf,
+                    )
+                }
+                _state.update { it.copy(aggregated = groups.map { g -> g.representative }, aggregatedGroups = groups) }
+            }
+            if (pendingKeys.isEmpty()) _state.update { it.copy(searching = false) }
         }
     }
 
@@ -549,7 +581,7 @@ class SearchViewModel : ViewModel() {
         if (token != currentToken) return
         if (pendingKeys.isNotEmpty()) return
         SourceHealthStore.flush()
-        _state.update { it.copy(searching = false) }
+        if (aggregationJob?.isActive != true) _state.update { it.copy(searching = false) }
         stopScheduler()
         cancelNetwork()
     }
@@ -831,6 +863,7 @@ class SearchViewModel : ViewModel() {
     }
 
     fun reset() {
+        cancelAggregation()
         searchTokenSeq.incrementAndGet()
         currentToken = ""
         searchPaused = false

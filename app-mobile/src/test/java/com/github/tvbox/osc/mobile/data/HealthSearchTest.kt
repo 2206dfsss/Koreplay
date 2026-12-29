@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.data
 
+import com.github.tvbox.osc.bean.AbsXml
+import com.github.tvbox.osc.bean.Movie
 import com.github.tvbox.osc.mobile.data.health.SourceHealthRecord
 import com.github.tvbox.osc.mobile.data.search.AggregatedSearch
 import org.junit.Assert.assertEquals
@@ -8,6 +10,18 @@ import org.junit.Test
 
 /** 站源健康分 + 聚合搜索去重的纯逻辑单测（无 Android 依赖，可直接跑 JVM 测试）。 */
 class HealthSearchTest {
+    @Test fun failedRequestsAndValidEmptyListsAreDifferent() {
+        assertEquals(null, (null as AbsXml?).searchVideos())
+        val response = AbsXml()
+        assertEquals(null, response.searchVideos())
+        response.movie = Movie()
+        assertTrue(response.searchVideos()?.isEmpty() == true)
+        response.movie.videoList = arrayListOf()
+        assertTrue(response.searchVideos()?.isEmpty() == true)
+        response.searchFailed = true
+        assertEquals(null, response.searchVideos())
+    }
+
 
     // ---- 健康分 ----
 
@@ -91,5 +105,36 @@ class HealthSearchTest {
             keyword = "射雕英雄传",
         )
         assertEquals(3, groups.size) // 无年份多候选时自成一组，防串剧
+    }
+
+    @Test fun actionEntriesNeverHideEachOtherOrVideos() {
+        val video = item("1", "测试", "", 2025, "a")
+        val groups = AggregatedSearch.group(
+            listOf(video, video.copy(id = "2", action = "open"), video.copy(id = "3", tag = "action"),
+                video.copy(sourceKey = "config"), video.copy(sourceKey = "other")),
+            "测试", actionSources = setOf("config"),
+        )
+        assertEquals(listOf(1, 1, 1, 2), groups.map { it.items.size }.sorted())
+    }
+
+    @Test fun ambiguousYearsStaySeparateRegardlessOfInputOrder() {
+        val entries = listOf(0, 2000, 0, 2025, 2000).mapIndexed { i, year ->
+            item("$i", "测试", "", year, "$i")
+        }
+        for (order in listOf(entries, entries.reversed())) {
+            val groups = AggregatedSearch.group(order, "测试")
+            assertEquals(3, groups.size)
+            assertTrue(groups.all { it.items.map { v -> v.year }.distinct().size == 1 })
+        }
+    }
+
+    @Test fun manyUnknownYearsJoinOnlyMatchingTitlesAndSeasons() {
+        val entries = (1..2000).flatMap { i ->
+            val v = item("$i", "测试$i 第二季", "", 0, "a")
+            listOf(v, v.copy(sourceKey = "b", year = 2025), v.copy(name = "测试$i 第一季", sourceKey = "c"))
+        }
+        val groups = AggregatedSearch.group(entries, "测试")
+        assertEquals(4000, groups.size)
+        assertEquals(2000, groups.count { it.sourceCount == 2 })
     }
 }
