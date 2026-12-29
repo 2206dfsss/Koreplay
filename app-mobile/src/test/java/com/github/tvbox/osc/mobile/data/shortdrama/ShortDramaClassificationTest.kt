@@ -19,13 +19,17 @@ class ShortDramaClassificationTest {
         assertTrue(ShortDramaRepository.isAutomatic(source(genre = "short_drama")))
     }
 
-    @Test fun anyShortInNameIsAutomatic() {
+    @Test fun dramaNamesAndSeparateMarkersAreAutomatic() {
+        assertTrue(ShortDramaRepository.isAutomatic(source(name = "短┃精选")))
+        assertTrue(ShortDramaRepository.isAutomatic(source(name = "精彩短劇")))
         assertTrue(ShortDramaRepository.isAutomatic(source(name = "🍉短剧┃好看🍉")))
         assertTrue(ShortDramaRepository.isAutomatic(source(name = "🍉漫短┃小红🍉")))
         assertTrue(ShortDramaRepository.isAutomatic(source(name = "[短]红果")))
     }
 
     @Test fun unrelatedSourcesStayManual() {
+        assertFalse(ShortDramaRepository.isAutomatic(source(name = "短视频")))
+        assertFalse(ShortDramaRepository.isAutomatic(source(name = "短篇小说", category = "小说")))
         assertFalse(ShortDramaRepository.isAutomatic(source(name = "🍉漫剧┃小龙🍉")))
         assertFalse(ShortDramaRepository.isAutomatic(source(name = "红果")))
         assertFalse(ShortDramaRepository.isAutomatic(source(name = "红果", category = "电影", genre = "movie")))
