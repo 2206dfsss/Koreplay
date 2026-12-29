@@ -63,7 +63,7 @@ internal fun MusicPlayer(
     val error = session.playState == VideoView.STATE_ERROR
     val lyrics = session.lyricLines
     val hasLyrics = lyrics.isNotEmpty() && !session.subtitleOn
-    // 酷我等脚本把歌词放在外挂 SSA 字幕里，没有 lrc；在音乐页布局内显示当前行，避免被封面盖住
+    // 部分脚本把歌词放在外挂 SSA 字幕里，没有 lrc；在音乐页布局内显示当前行，避免被封面盖住
     val subtitleLyric = if (session.subtitleOn) session.externalSubtitleText.replace('\n', ' ').trim() else ""
     val showSubtitleLyric = session.subtitleOn &&
         (session.externalSubtitleUrl.isNotBlank() || subtitleLyric.isNotEmpty())

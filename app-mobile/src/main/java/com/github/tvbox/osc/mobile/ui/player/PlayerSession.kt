@@ -1157,10 +1157,8 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
 
     /** 字幕开关：内挂只切显示，外挂字幕走 SimpleSubtitleView */
     fun showSubtitle(show: Boolean) {
-        if (!show) {
-            stopSpeechSubtitles(clearCues = true)
-            externalSubtitleText = ""
-        }
+        // 暂停时重新开启字幕不会收到新的时间回调，保留当前行直到换轨或清屏。
+        if (!show) stopSpeechSubtitles(clearCues = true)
         subtitleOn = show
         updateSubtitleVisibility()
         if (show && externalSubtitleUrl.isBlank()) {
