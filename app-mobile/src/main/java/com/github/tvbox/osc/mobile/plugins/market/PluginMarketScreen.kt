@@ -58,6 +58,7 @@ internal fun PluginMarketScreen(
     onHomeUpdateNoticesChange: (Boolean) -> Unit = {},
     onDismissResult: () -> Unit = onDismissMessage,
     onRetryInstall: () -> Unit = {},
+    onUpdateAll: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -197,6 +198,20 @@ internal fun PluginMarketScreen(
                         onSelect = { category = it; selectedId = null },
                         compact = landscape,
                     )
+                    if (state.updates.size >= 2 || state.batchUpdating) {
+                        PluginButton(
+                            text = if (state.batchUpdating) "正在全部更新…"
+                                else "全部更新（${state.updates.size}）",
+                            onClick = onUpdateAll,
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            style = PluginButtonStyle.Primary,
+                            icon = Icons.Rounded.SystemUpdateAlt,
+                            enabled = !state.busy || state.batchUpdating,
+                            loading = state.batchUpdating,
+                            height = 42.dp,
+                        )
+                    }
                     if (landscape) {
                         Row(
                             Modifier.weight(1f).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 4.dp),
@@ -783,8 +798,10 @@ private fun MarketTransfer(state: PluginMarketState, onCancel: () -> Unit) {
         "${marketBytes(progress.received)}${total?.let { " / ${marketBytes(it)}" }.orEmpty()}"
     } else null
 
+    val batchLabel = if (progress != null && progress.batchTotal > 1)
+        "全部更新 ${progress.batchIndex}/${progress.batchTotal} · " else ""
     PluginTransferCard(
-        title = "$phase · $name ${progress?.version.orEmpty()}".trim(),
+        title = "$batchLabel$phase · $name ${progress?.version.orEmpty()}".trim(),
         subtitle = subtitle,
         fraction = fraction,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
