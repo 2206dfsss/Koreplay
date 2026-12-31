@@ -294,6 +294,28 @@ public class PythonSpider extends Spider {
     }
 
     /**
+     * 列表页动作
+     *
+     * @param action
+     * @return
+     */
+    @Override
+    public String action(String action) {
+        if (app == null || pySpider == null) return null;
+        try {
+            PyLog.nw("action" + "-" + name, paramLog(action));
+            PyObject po = app.callAttr("action", pySpider, action);
+            if (po == null) return null;
+            String rsp = po.toString();
+            PyLog.nw("action" + "-" + name, rsp);
+            return rsp;
+        } catch (Exception e) {
+            PyLog.nw("action" + "-" + name, "error: " + e.getMessage(), true);
+            return null;
+        }
+    }
+
+    /**
      * 直播列表数据
      * @return
      */
